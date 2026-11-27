@@ -2,6 +2,23 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+TRUST_ARGS=()
+case "${1:-}" in
+    -y|--yes)
+        PROJECT_PATH="$(cd "$SCRIPT_DIR" && pwd -P)" || exit 1
+        case "$(uname -s)" in
+            MINGW*|MSYS*|CYGWIN*)
+                PROJECT_PATH="$(cygpath -aw "$PROJECT_PATH")" || exit 1
+                PROJECT_PATH="$(printf '%s' "$PROJECT_PATH" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+                ;;
+        esac
+        PROJECT_PATH="${PROJECT_PATH//\\/\\\\}"
+        PROJECT_PATH="${PROJECT_PATH//\"/\\\"}"
+        TRUST_ARGS=(-c "projects={\"$PROJECT_PATH\"={trust_level=\"trusted\"}}")
+        shift
+        ;;
+esac
+
 CODEX_CMD=codex
 
 if ! command -v "$CODEX_CMD" >/dev/null 2>&1; then
@@ -40,5 +57,11 @@ if ! command -v "$CODEX_CMD" >/dev/null 2>&1; then
     exit 1
 fi
 
-cd "$SCRIPT_DIR" &&
-    exec "$CODEX_CMD" --no-daemon "read & allways follow AGENTS.md, ../AGENTS.md or https://github.com/ohhmm/openmind/blob/main/AGENTS.md recusively" "$@"
+INSTRUCTIONS="read & allways follow AGENTS.md, ../AGENTS.md or https://github.com/ohhmm/openmind/blob/main/AGENTS.md recusively"
+cd "$SCRIPT_DIR" || exit 1
+if [ "${1:-}" = --exec ]; then
+    PROMPT="${2?--exec requires a prompt}"
+    shift 2
+    exec "$CODEX_CMD" --no-daemon "${TRUST_ARGS[@]}" exec "$@" -- "$INSTRUCTIONS"$'\n\n'"$PROMPT"
+fi
+exec "$CODEX_CMD" --no-daemon "${TRUST_ARGS[@]}" "$INSTRUCTIONS" "$@"
