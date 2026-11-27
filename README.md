@@ -79,3 +79,11 @@ BASE=http://taskflow:local-sync-test@127.0.0.1:8123/index.html python3 -m tests.
 - JSON textarea import/export
 - drag and drop between columns
 - keyboard shortcuts: `/` focus search, `N` new task, `Esc` close modal
+
+### Configure My Ideas with passkeys
+
+Enable Zero Trust on the Cloudflare account. Create a separate Cloudflare Access self-hosted application for `/my-ideas` on the Worker's `workers.dev` or custom hostname. Allow the people who should have a private ideas page. Enable the Passkeys identity provider and an existing identity provider for first-time identity verification and enrollment. Returning users can choose their saved passkey or reuse an active Access session.
+
+Set `IDEAS_ACCESS_ISSUER` to the Access team URL and `IDEAS_ACCESS_AUD` to the My Ideas application's audience tag. Set both values for each deployment where the feature should appear. The landing page then offers **My Ideas**. Users can add, edit, and delete their own ideas there. Progress uses the verified Access account ID for storage and displays the account email. The shared board has its own storage.
+
+[Protect a Worker path](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#protect-a-specific-hostname-custom-domain-or-path) · [Cloudflare Access passkey setup](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/passkeys/)

@@ -1,3 +1,4 @@
+import { myIdeas } from "./my-ideas.ts";
 import { isRank } from "./rank.js";
 import { DurableObject } from "cloudflare:workers";
 import { boardAccessPage, handleBoardSession, hasBoardAccess } from "./board-auth.js";
@@ -8,8 +9,21 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/" && (request.method === "GET" || request.method === "HEAD")) {
       const landing = await env.ASSETS.fetch(new Request(new URL("/landing.html", url), { method: request.method }));
-      if (viewerConfigured(env)) return landing;
-      return new HTMLRewriter().on("[data-viewer-entry]", { element(node) { node.remove(); } }).transform(landing);
+      const hidden = [];
+      if (!viewerConfigured(env)) hidden.push("[data-viewer-entry]");
+      if (!env.IDEAS_ACCESS_ISSUER || !env.IDEAS_ACCESS_AUD) hidden.push("[data-ideas-entry]");
+      if (!hidden.length) return landing;
+      const rewriter = new HTMLRewriter();
+      for (const selector of hidden) rewriter.on(selector, { element(node) { node.remove(); } });
+      return rewriter.transform(landing);
+    }
+    if (url.pathname === "/my-ideas") {
+      try {
+        return await myIdeas(request, env);
+      } catch (error) {
+        console.error("My Ideas storage failed", error);
+        return new Response("My Ideas is temporarily unavailable.", { status: 503, headers: { "Cache-Control": "no-store" } });
+      }
     }
     if (url.pathname === "/view") {
       if (request.method !== "GET") return new Response("Method not allowed", { status: 405, headers: { Allow: "GET" } });
