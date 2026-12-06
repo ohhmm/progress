@@ -17,4 +17,4 @@ For deployment setup, see [Configure viewer access](../../README.md#configure-vi
 
 ## Passkey access for My Ideas
 
-Open **My Ideas** and use a saved passkey. On first use, verify your account through Cloudflare Access and set up a passkey. Progress displays your verified account email and uses your account ID to store your private ideas. You can add, edit, and delete ideas. Shared ideas stay on the shared board. [My Ideas deployment setup](../../README.md#configure-my-ideas-with-passkeys)
+Open **My Ideas** to browse sample ideas. Choose **Add idea** or **Manage categories** to start passkey sign-in. Use your existing passkey or choose **Create a passkey** on your first visit. Progress stores private ideas under an internal account ID linked to the passkey. You can add, edit, and delete your ideas. Shared ideas stay on the shared board.

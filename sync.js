@@ -10,6 +10,7 @@ const TaskSync = (() => {
   let status;
   let apply;
   let timer;
+  let savingTimer;
   let sequence = 0;
   let boardMode = false;
 
@@ -42,13 +43,28 @@ const TaskSync = (() => {
     previous = JSON.parse(JSON.stringify(tasks));
   }
 
+  function showPending() {
+    if (status.dataset.state === "error") return;
+    status.dataset.state = "pending";
+    if (savingTimer !== undefined || status.textContent) return;
+    savingTimer = setTimeout(() => {
+      savingTimer = undefined;
+      status.textContent = "Saving...";
+    }, 500);
+  }
+
+  function stopSaving() {
+    clearTimeout(savingTimer);
+    savingTimer = undefined;
+  }
+
   async function sync() {
     if (!started || busy) return;
     busy = true;
     clearTimeout(timer);
     try {
       const entries = pending().slice(0, 1000);
-      status.textContent = entries.length ? "Saving…" : "Checking for updates…";
+      if (entries.length) showPending();
       const options = { cache: "no-store", signal: AbortSignal.timeout(15000) };
       if (entries.length) {
         options.method = "POST";
@@ -66,9 +82,14 @@ const TaskSync = (() => {
       const changed = JSON.stringify(merged) !== JSON.stringify(previous);
       remember(merged);
       if (changed || boardMode) apply(merged, payload.categories, changed);
-      status.textContent = remaining.length ? "Saving…" : "All changes saved";
-      status.dataset.state = remaining.length ? "pending" : "saved";
+      if (remaining.length) showPending();
+      else {
+        stopSaving();
+        status.textContent = "";
+        status.dataset.state = "saved";
+      }
     } catch (_error) {
+      stopSaving();
       status.textContent = "Sync unavailable — retrying. Keep this browser’s data to preserve unsent changes.";
       status.dataset.state = "error";
     } finally {
@@ -128,12 +149,12 @@ const TaskSync = (() => {
         for (const id of old.keys()) enqueue("delete", id);
         remember(tasks);
         if (pending().length) {
-          status.textContent = "Saving…";
-          status.dataset.state = "pending";
+          showPending();
           clearTimeout(timer);
           timer = setTimeout(sync, 0);
         }
       } catch (_error) {
+        stopSaving();
         status.textContent = "Could not queue changes. Free browser storage and retry.";
         status.dataset.state = "error";
       }

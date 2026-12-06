@@ -3,7 +3,7 @@ import { compareRank, isRank, rankBetween, rankOf } from "./rank.js";
 
 const STORAGE_KEY = "taskflow:v1";
 const STATUSES = [
-  { id: "backlog", label: "Backlog", short: "Plan" },
+  { id: "backlog", label: "Initiating", short: "Plan" },
   { id: "doing", label: "Doing", short: "Active" },
   { id: "done", label: "Done", short: "Closed" }
 ];
@@ -611,7 +611,7 @@ function setupSection(kind, name) {
   });
 
   const create = control("new-task");
-  create.textContent = "New " + label.toLowerCase();
+  create.textContent = kind === "idea" ? "Idea" : "New " + label.toLowerCase();
   create.addEventListener("click", () => openEditor(null, "backlog", kind));
   section.board.setAttribute("aria-label", name + " board");
   section.search.placeholder = `Search ${name.toLowerCase()} (/)`;
@@ -658,8 +658,12 @@ function applyCategorySettings({ order, colors }, reorder) {
 }
 
 async function changeCategory(change, status) {
-  status.hidden = false;
-  status.textContent = "Saving…";
+  status.hidden = true;
+  status.textContent = "";
+  const savingTimer = setTimeout(() => {
+    status.textContent = "Saving...";
+    status.hidden = false;
+  }, 500);
   try {
     const response = await fetch("/api/categories", {
       method: "POST",
@@ -669,6 +673,7 @@ async function changeCategory(change, status) {
     });
     if (!response.ok) {
       status.textContent = response.status < 500 ? await response.text() : "Could not save the category. Try again.";
+      status.hidden = false;
       return false;
     }
     status.hidden = true;
@@ -676,7 +681,10 @@ async function changeCategory(change, status) {
     return true;
   } catch (_error) {
     status.textContent = "Could not save the category. Try again.";
+    status.hidden = false;
     return false;
+  } finally {
+    clearTimeout(savingTimer);
   }
 }
 

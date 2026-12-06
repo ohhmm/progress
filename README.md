@@ -18,14 +18,18 @@ With the local HTTPS Worker running, run `npm run test:browser`.
 
 ## Deploy
 
-Connect Wrangler to your Cloudflare account before deploying.
+Connect Wrangler to your Cloudflare account before deploying. Run the deployment script with Bash (Git Bash on Windows).
 
 ```sh
-npx wrangler secret put BOARD_PASSWORD
-npm run deploy
+./deploy.sh --dry-run          # Preview staging
+./deploy.sh                    # Deploy staging (taskflow-staging)
+./deploy.sh production --dry-run
+./deploy.sh production         # Deploy production (taskflow)
 ```
 
-The Worker name is `taskflow`. Deployment creates its durable board storage and packages the browser assets. The public landing page at `/` links to the source and accepts $100 deployment requests through GitHub Issues. The editor at `/board` and the task API require the configured board password. Use the same HTTPS deployment URL on every device.
+The script uses Node.js from PATH or the default nvm runtime, installs missing deployment dependencies with `npm ci`, and runs the save-status tests before building and deploying. Configure `BOARD_PASSWORD` separately for each Worker with `npx wrangler secret put BOARD_PASSWORD --name taskflow-staging` or `npx wrangler secret put BOARD_PASSWORD --name taskflow`.
+
+Deployment creates its durable board storage and packages the browser assets. The public landing page at `/` links to the source and accepts $100 deployment requests through GitHub Issues. The editor at `/board` and the task API require the configured board password. Use the same HTTPS deployment URL on every device.
 
 See [Board access use cases](doc/use-cases/board-access.md) for editors, viewers, and API clients.
 
@@ -35,9 +39,20 @@ On the Progress custom hostname, create a Cloudflare Access self-hosted applicat
 
 Set `VIEWER_ACCESS_ISSUER` to your Access team URL (for example, `https://your-team.cloudflareaccess.com`) and `VIEWER_ACCESS_AUD` to the application's audience tag in the Worker environment. Keep the landing page, editor, and task API outside the viewer Access application.
 
+## Pull requests
+
+Commit the intended changes on a clean feature branch with one commit above `origin/main`, then run:
+
+```sh
+./pr.sh          # Open or reuse the branch's PR and watch its checks
+./pr.sh --draft  # Open a new PR as a draft
+```
+
+The script uses `gh.sh`, requires GitHub authentication, synchronizes with the remote and `origin/main`, and pushes without force. It leaves staging and committing to you, reuses your existing open PR, and verifies its revision and checks. A failed check or push returns an error for inspection.
+
 ## Synchronization
 
-Task changes save to the server and appear on other devices within three seconds, or when the page regains focus. The save indicator confirms successful server writes and shows connection failures. Unsent changes persist in browser storage and retry automatically.
+Task changes save to the server and appear on other devices within three seconds, or when the page regains focus. Saving stays quiet for the first 500 ms; longer saves show “Saving...” until complete. Connection failures remain visible. Unsent changes persist in browser storage and retry automatically.
 
 Existing browser tasks migrate on first connection. Server values take precedence when another device already migrated the same task. The original local snapshot is retained under `taskflow:legacy:v1` in localStorage. Deleted tasks stay deleted when a stale device reconnects.
 
@@ -72,7 +87,7 @@ BASE=http://taskflow:local-sync-test@127.0.0.1:8123/index.html python3 -m tests.
 ## Features
 
 - create, edit, and delete tasks
-- three statuses: Backlog, Doing, Done
+- three statuses: Initiating, Doing, Done
 - priority, due date, tag, and notes
 - shared durable persistence, automatic cross-device updates, and offline retry
 - search, filtering, sorting, and project statistics
@@ -80,10 +95,8 @@ BASE=http://taskflow:local-sync-test@127.0.0.1:8123/index.html python3 -m tests.
 - drag and drop between columns
 - keyboard shortcuts: `/` focus search, `N` new task, `Esc` close modal
 
-### Configure My Ideas with passkeys
+### My Ideas
 
-Enable Zero Trust on the Cloudflare account. Create a separate Cloudflare Access self-hosted application for `/my-ideas` on the Worker's `workers.dev` or custom hostname. Allow the people who should have a private ideas page. Enable the Passkeys identity provider and an existing identity provider for first-time identity verification and enrollment. Returning users can choose their saved passkey or reuse an active Access session.
+Open **My Ideas** to browse sample ideas. Choose **Add idea** or **Manage categories** to check your session and, if needed, open the browser's passkey prompt directly. If sign-in returns no credential, the browser offers passkey creation; cancelling sign-in can also lead to this prompt. Confirm creation only for a new private board. Use an existing passkey to return to its ideas. Each passkey account has its own ideas.
 
-Set `IDEAS_ACCESS_ISSUER` to the Access team URL and `IDEAS_ACCESS_AUD` to the My Ideas application's audience tag. Set both values for each deployment where the feature should appear. The landing page then offers **My Ideas**. Users can add, edit, and delete their own ideas there. Progress uses the verified Access account ID for storage and displays the account email. The shared board has its own storage.
-
-[Protect a Worker path](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#protect-a-specific-hostname-custom-domain-or-path) · [Cloudflare Access passkey setup](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/passkeys/)
+Use HTTPS on the hostname where the passkey was created. For local development, use localhost consistently. Keep your passkey available through your device or passkey manager to retain access.
