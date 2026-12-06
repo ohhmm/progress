@@ -5,6 +5,7 @@
     "test:sync": "node --test tests/sync.mjs",
     "test:status": "node --test tests/sync-status.mts",
     "test:deploy": "node --test tests/deploy.mts",
+    "test:cf": "node --test tests/cf.mts",
     "test:pr": "node --test tests/pr.mts",
     "test:browser": "playwright test tests/browser/"
   },
