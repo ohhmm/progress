@@ -33,6 +33,19 @@ Deployment creates its durable board storage and packages the browser assets. Th
 
 See [Board access use cases](doc/use-cases/board-access.md) for editors, viewers, and API clients.
 
+### Cloudflare CLI
+
+Use `./cf.sh` (Bash or Git Bash on Windows) for Cloudflare account and API commands. It reuses `cf` from PATH, loads the default nvm runtime when Node.js or npm is missing, and installs the CLI globally with npm when needed. Arguments, the caller's working directory, output, and exit status are preserved; installation messages go to stderr.
+
+```sh
+./cf.sh --version
+./cf.sh auth login
+./cf.sh cli search "list workers"
+npm run test:cf
+```
+
+Authentication is explicit: approve `auth login` in the browser, or set `CLOUDFLARE_API_TOKEN` for unattended use. Keep using `./deploy.sh` for this Wrangler-configured project's deployments; `cf dev`, `cf build`, and `cf deploy` require migration first.
+
 ### Configure viewer access
 
 On the Progress custom hostname, create a Cloudflare Access self-hosted application for `/view`. Allow viewers to use an identity provider such as GitHub or Google.
