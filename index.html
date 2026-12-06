@@ -13,7 +13,7 @@
     --line: #dfd4c3;
     --accent: #d95728;
     --accent-strong: #b73f15;
-    --good: #1f8f63;
+    --good: #4774ac;
     --warn: #b7770a;
     --bad: #bc3f45;
     --shadow: 0 20px 45px rgba(52, 40, 23, 0.10);
@@ -75,7 +75,7 @@
   }
   .masthead h1 { margin: 0 0 6px; font-size: clamp(2rem, 5vw, 3.4rem); line-height: 0.95; }
   .masthead p { margin: 0; color: var(--fg-soft); max-width: 62ch; }
-  .badge-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+  .badge-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; margin-bottom: 16px; }
   .badge {
     padding: 8px 12px;
     border: 1px solid var(--line);
@@ -325,7 +325,7 @@
     <div>
       <h1>Progress</h1>
       <p>A shared board for goals and tasks.</p>
-      <p id="sync-status" role="status" aria-live="polite">Connecting to shared board…</p>
+      <p id="sync-status" role="status" aria-live="polite"></p>
     </div>
   </header>
 
@@ -388,7 +388,7 @@
         <ul>
           <li>Drag cards up or down to rank them, or between columns to change status.</li>
           <li>Use priorities to triage risks.</li>
-          <li>Keep dependency-heavy work in Backlog until scope is clear.</li>
+          <li>Keep dependency-heavy work in Initiating until scope is clear.</li>
         </ul>
       </article>
     </section>
@@ -466,7 +466,7 @@
     </label>
     <label>Status
       <select id="task-status">
-        <option value="backlog">Backlog</option>
+        <option value="backlog">Initiating</option>
         <option value="doing">Doing</option>
         <option value="done">Done</option>
       </select>

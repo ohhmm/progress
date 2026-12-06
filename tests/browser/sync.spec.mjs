@@ -29,17 +29,25 @@ test("desktop moves sync to iPhone WebKit, including reload and offline retry", 
       await page.getByLabel("Remember this browser for 30 days").check();
       await page.getByRole("button", { name: "Open board" }).click();
     }
-    await expect(a.locator("#sync-status")).toHaveText("All changes saved", { timeout: 20000 });
-    await expect(b.locator("#sync-status")).toHaveText("All changes saved", { timeout: 20000 });
+    await expect(a.locator("#sync-status")).toHaveAttribute("data-state", "saved", { timeout: 20000 });
+    await expect(b.locator("#sync-status")).toHaveAttribute("data-state", "saved", { timeout: 20000 });
+    for (const page of [a, b]) {
+      const section = page.locator("#idea-management");
+      await expect(section.getByRole("button", { name: "Idea", exact: true })).toBeVisible();
+      const counters = await section.locator(".badge-row").boundingBox();
+      const toolbar = await section.locator(".toolbar").boundingBox();
+      expect(toolbar.y - (counters.y + counters.height)).toBeGreaterThanOrEqual(16);
+    }
     const goals = a.locator("#goal-management");
     const tasks = a.locator("#task-management");
     const ideas = a.locator("#idea-management");
     for (const section of [goals, tasks, ideas]) {
       await expect(section.locator("[data-control]")).toHaveCount(14);
+      await expect(section.locator('[data-status="backlog"] .column-title')).toHaveText("Initiating");
     }
     await expect(tasks.getByRole("button", { name: "New task" })).toBeHidden();
     await expect(a.locator("#board-sections > details > summary")).toHaveText(["Ideas", "Goals", "Tasks"]);
-    await expect(ideas.getByRole("button", { name: "New idea" })).toBeVisible();
+    await expect(ideas.getByRole("button", { name: "Idea", exact: true })).toBeVisible();
     await expect(goals.getByRole("button", { name: "New goal" })).toBeHidden();
     await goals.locator("summary").click();
     await b.locator("#goal-management summary").click();
@@ -115,7 +123,7 @@ test("desktop moves sync to iPhone WebKit, including reload and offline retry", 
     await mobile.setOffline(false);
     await b.reload();
     await expect(a.locator('#task-management [data-status="done"] .card h3', { hasText: title })).toBeVisible({ timeout: 15000 });
-    await expect(b.locator("#sync-status")).toHaveText("All changes saved", { timeout: 15000 });
+    await expect(b.locator("#sync-status")).toHaveAttribute("data-state", "saved", { timeout: 15000 });
     await a.getByRole("button", { name: "Edit categories" }).click();
     await a.getByRole("button", { name: "Move Goals up" }).click();
     await a.getByLabel("Goals background color").fill("#245f93");
@@ -165,7 +173,7 @@ test("desktop moves sync to iPhone WebKit, including reload and offline retry", 
     await a.getByRole("button", { name: "Save changes" }).click();
     await goals.locator("summary").click();
     const parentTitle = "Parent idea " + randomUUID();
-    await ideas.getByRole("button", { name: "New idea" }).click();
+    await ideas.getByRole("button", { name: "Idea", exact: true }).click();
     await a.locator("#task-title").fill(parentTitle);
     await a.locator('#task-form button[type="submit"]').click();
     const parentCard = ideas.locator(".card").filter({ hasText: parentTitle });

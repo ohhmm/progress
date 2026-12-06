@@ -87,7 +87,8 @@ test("task moves survive independent devices, refresh, offline reload, retries a
   await recovered.settle();
   await b.refresh();
   assert.equal(b.tasks.find(t => t.id === original.id).status, "done");
-  assert.equal(recovered.status.textContent, "All changes saved");
+  assert.equal(recovered.status.textContent, "");
+  assert.equal(recovered.status.dataset.state, "saved");
 
   // A stale legacy browser and retried writes must preserve server deletions.
   const deletion = operation("delete", original.id);
