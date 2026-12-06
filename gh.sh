@@ -1,8 +1,29 @@
 #!/bin/bash
 set -o pipefail
 
+run_gh() {
+    local cli="$1" credentials line
+    shift
+    if [[ -z "${GH_TOKEN:-}${GITHUB_TOKEN:-}" && ${GH_HOST:-github.com} == github.com ]] &&
+        [[ ${1:-} != auth || ${2:-} == status ]] &&
+        [[ ${1:-} != --version && ${1:-} != --help ]] &&
+        ! "$cli" auth token --hostname github.com >/dev/null 2>&1 &&
+        credentials=$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false GCM_INTERACTIVE=never \
+            git credential fill 2>/dev/null <<<'url=https://github.com'); then
+        while IFS= read -r line; do
+            case "$line" in
+                password=gh[pousr]_*|password=github_pat_*)
+                    export GH_TOKEN="${line#password=}"
+                    break
+                    ;;
+            esac
+        done <<< "$credentials"
+    fi
+    exec "$cli" "$@"
+}
+
 if command -v gh >/dev/null 2>&1; then
-    exec gh "$@"
+    run_gh gh "$@"
 fi
 
 extract_gh() {
@@ -65,13 +86,13 @@ case "$(uname -s)" in
         platform=windows
         extension=msi
         if binary="$(find_windows_gh)"; then
-            exec "$binary" "$@"
+            run_gh "$binary" "$@"
         fi
         ;;
 esac
 
 if [[ -x "$binary" ]]; then
-    exec "$binary" "$@"
+    run_gh "$binary" "$@"
 fi
 
 case "$(uname -m)" in
@@ -89,14 +110,14 @@ if [[ -n "$platform" && -n "$arch" ]]; then
             winget install --id GitHub.cli --exact --source winget >&2
         fi
         if binary="$(find_windows_gh)"; then
-            exec "$binary" "$@"
+            run_gh "$binary" "$@"
         fi
         MSYS2_ARG_CONV_EXCL='*' msiexec.exe /i "$url" /passive /norestart >&2
         if binary="$(find_windows_gh)"; then
-            exec "$binary" "$@"
+            run_gh "$binary" "$@"
         fi
     elif mkdir -p "$bin_dir" && install_unix_gh "$url" "$asset/bin/gh"; then
-        exec "$binary" "$@"
+        run_gh "$binary" "$@"
     fi
 fi
 
