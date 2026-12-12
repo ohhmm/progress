@@ -1,8 +1,9 @@
-#!/usr/bin/env bash
-set -e
+#!/bin/sh
+SCRIPT_DIR=`dirname "$0"`
 
 usage() {
-    printf 'Usage: %s [--draft]\nOpen or reuse a PR for a clean, single-commit feature branch.\n' "$0"
+    echo "Usage: $0 [--draft]"
+    echo "Open or reuse a PR for a clean, single-commit feature branch and watch CI."
 }
 
 main() {
@@ -44,9 +45,8 @@ main() {
         fi
     fi
 
-    printf 'Post-push checklist: verify one commit, verify remote HEAD, watch PR checks.\n'
-    git pull --rebase --autostash origin HEAD
-    git rebase origin/main
+    echo 'Post-push checklist: verify one commit, verify remote HEAD, watch PR checks.'
+    "$SCRIPT_DIR"/update.sh
     if [[ $(git rev-list --count origin/main..HEAD) != 1 ]] || ! git merge-base --is-ancestor origin/main HEAD; then
         printf 'The branch must contain exactly one commit on top of origin/main.\n' >&2
         return 1
