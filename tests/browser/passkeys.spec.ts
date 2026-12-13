@@ -4,55 +4,27 @@ const base = process.env.BASE || "https://localhost:8787";
 
 test.use({ ignoreHTTPSErrors: ["127.0.0.1", "localhost"].includes(new URL(base).hostname) });
 
-test("an edit checks the session and opens native passkey creation, then sign-in returns to the same board", async ({ page, context }) => {
-  const client = await context.newCDPSession(page);
-  await client.send("WebAuthn.enable");
-  await client.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2", transport: "internal", hasResidentKey: true,
-      hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true
-    }
-  });
+// The board is open: anyone can read and add ideas without a passkey. The passkey flow only
+// establishes the owner session, so these tests cover the open list and the sign-in affordance.
+test("the open board lists ideas and adds new ones without a passkey", async ({ page }) => {
   await page.goto(base + "/my-ideas");
-  // Model the browser reporting no existing passkey on a first visit.
-  await page.evaluate(() => {
-    navigator.credentials.get = async () => { throw new DOMException("No passkey", "NotAllowedError"); };
-  });
-  const actions: string[] = [];
-  page.on("request", request => {
-    const url = new URL(request.url());
-    if (url.pathname === "/my-ideas/passkey/session") actions.push("session");
-    if (url.pathname === "/my-ideas/passkey/options") actions.push(url.searchParams.get("action")!);
-  });
-  await expect(page.getByRole("button", { name: /passkey/i })).toHaveCount(0);
-  await page.getByRole("button", { name: "Add idea", exact: true }).click();
-  await expect(page).toHaveURL(base + "/my-ideas#add");
-  expect(actions).toEqual(["session", "sign-in", "create"]);
-  await page.locator("#add").getByLabel("Title").fill("My seamless passkey idea");
-  await page.getByRole("button", { name: "Save new idea" }).click();
-  await expect(page.locator(".cards").getByLabel("Title")).toHaveValue("My seamless passkey idea");
+  await expect(page.getByRole("heading", { name: "My Ideas" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
+  // No edit controls are offered to anonymous visitors.
+  await expect(page.getByRole("button", { name: "Move up" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save idea" })).toHaveCount(0);
 
-  await context.clearCookies();
-  await page.goto(base + "/my-ideas");
-  actions.length = 0;
-  await page.getByRole("button", { name: "Manage categories", exact: true }).click();
-  await expect(page).toHaveURL(base + "/my-ideas#categories");
-  expect(actions).toEqual(["session", "sign-in"]);
-  await expect(page.locator(".cards").getByLabel("Title")).toHaveValue("My seamless passkey idea");
+  const title = "Open board idea " + Date.now();
+  await page.locator("#add").getByLabel("Title").fill(title);
+  await Promise.all([
+    page.waitForNavigation({ waitUntil: "load" }),
+    page.getByRole("button", { name: "Save new idea" }).click()
+  ]);
+  // Anonymous cards render the title as a heading.
+  await expect(page.locator(".cards").getByText(title, { exact: true })).toBeVisible();
 });
 
-test("a session established in another tab resumes editing without a passkey prompt", async ({ page }) => {
-  await page.goto(base + "/my-ideas");
-  await page.route("**/my-ideas/passkey/session", route => route.fulfill({ status: 204 }));
-  await page.route("**/my-ideas/passkey/options?*", () => { throw new Error("An active session must skip passkeys"); });
-  // Stand in for the authenticated page another tab has unlocked.
-  await page.route("**/my-ideas", route => route.fulfill({ contentType: "text/html", body: '<section id="add">Unlocked board</section>' }));
-  await page.getByRole("button", { name: "Add idea", exact: true }).click();
-  await expect(page).toHaveURL(base + "/my-ideas#add");
-  await expect(page.locator("#add")).toHaveText("Unlocked board");
-});
-
-test("cancelled passkeys leave editing retryable with no login buttons or duplicate prompts", async ({ page }) => {
+test("the sign-in button starts the passkey flow and reports cancellation", async ({ page }) => {
   await page.goto(base + "/my-ideas");
   await page.evaluate(() => {
     navigator.credentials.get = async () => { throw new DOMException("Cancelled", "NotAllowedError"); };
@@ -63,14 +35,11 @@ test("cancelled passkeys leave editing retryable with no login buttons or duplic
     const url = new URL(request.url());
     if (url.pathname === "/my-ideas/passkey/options") actions.push(url.searchParams.get("action")!);
   });
-  await page.getByRole("button", { name: "Add idea", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("Choose an edit action to try again");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /passkey/i })).toHaveCount(0);
+  await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+  await expect(page.getByRole("status")).toContainText("Sign-in did not complete");
+  // The board stays open and the sign-in button is retryable.
+  await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeEnabled();
   expect(actions).toEqual(["sign-in", "create"]);
-  await page.getByRole("button", { name: "Manage categories", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("Choose an edit action to try again");
-  await expect.poll(() => actions.length).toBe(4);
 });
 
 test("the My Ideas palette stays warm and neutral in light and dark modes", async ({ page }) => {
@@ -89,13 +58,4 @@ test("the My Ideas palette stays warm and neutral in light and dark modes", asyn
       expect(green > red && green > blue, color).toBe(false);
     }
   }
-});
-
-test("a failed session check never starts passkey creation", async ({ page }) => {
-  await page.goto(base + "/my-ideas");
-  await page.route("**/my-ideas/passkey/session", route => route.fulfill({ status: 503 }));
-  await page.route("**/my-ideas/passkey/options?*", () => { throw new Error("Session failures must not start passkeys"); });
-  await page.getByRole("button", { name: "Add idea", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("Choose an edit action to try again");
-  await expect(page.getByRole("button", { name: "Add idea", exact: true })).toBeEnabled();
 });
