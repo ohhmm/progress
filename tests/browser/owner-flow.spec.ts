@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { test, expect } from "@playwright/test";
 
 const base = process.env.BASE || "https://localhost:8787";
@@ -69,9 +70,10 @@ test("the first passkey account owns the board, adds ideas at the bottom, and mo
 
 test("a reader asks for a donation-based move and the owner confirms it", async ({ browser }) => {
   // Reuse the owner session established by the previous test when available.
+  const ownerState = existsSync("/tmp/owner-state.json") ? "/tmp/owner-state.json" : undefined;
   const ownerContext = await browser.newContext({
     ignoreHTTPSErrors: ["127.0.0.1", "localhost"].includes(new URL(base).hostname),
-    storageState: "/tmp/owner-state.json"
+    ...(ownerState ? { storageState: ownerState } : {})
   });
   const owner = await ownerContext.newPage();
   await owner.goto(base + "/my-ideas");
