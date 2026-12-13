@@ -35,3 +35,12 @@ export function rankBetween(left, right) {
     if (lower < upper) bounded = false;
   }
 }
+
+// The rank that moves `item` one position up within `ranked` (ascending compareRank order).
+export function promoteRank(ranked, item) {
+  const position = ranked.findIndex(entry => entry.id === item.id);
+  if (position <= 0) return null;
+  const above = ranked[position - 1];
+  const aboveAbove = position > 1 ? ranked[position - 2] : null;
+  return aboveAbove ? rankBetween(rankOf(aboveAbove), rankOf(above)) : rankBetween(null, rankOf(above));
+}

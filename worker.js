@@ -5,6 +5,7 @@ import { isRank } from "./rank.js";
 import { DurableObject } from "cloudflare:workers";
 import { boardAccessPage, handleBoardSession, hasBoardAccess } from "./board-auth.js";
 import { hasViewerAccess, renderViewerBoard, viewerAccessPage, viewerConfigured } from "./viewer.js";
+import { stripeWebhook } from "./stripe.ts";
 
 export default {
   async fetch(request, env) {
@@ -15,6 +16,7 @@ export default {
       return new HTMLRewriter().on("[data-viewer-entry]", { element(node) { node.remove(); } }).transform(landing);
     }
     if (url.pathname.startsWith("/my-ideas/passkey/")) return passkeyRequest(request, env.PASSKEYS);
+    if (url.pathname === "/my-ideas/stripe/webhook") return stripeWebhook(request, env);
     if (url.pathname === "/my-ideas") {
       try {
         return await myIdeas(request, env);

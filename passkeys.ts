@@ -22,6 +22,16 @@ export async function ideasAccount(request: Request, namespace: PasskeyNamespace
   return await response.text();
 }
 
+export async function ideasOwner(request: Request, namespace: PasskeyNamespace) {
+  const account = await ideasAccount(request, namespace);
+  if (!account) return null;
+  const origin = new URL(request.url).origin;
+  const response = await namespace.getByName(origin).fetch(new Request(new URL("/owner", origin)));
+  const owner = response.ok ? await response.text() : null;
+  console.log("owner lookup", { account, status: response.status, owner });
+  return response.ok && owner === account ? account : null;
+}
+
 export async function passkeyRequest(request: Request, namespace: PasskeyNamespace) {
   const url = new URL(request.url);
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: { ...headers, Allow: "POST" } });
@@ -43,12 +53,17 @@ export class Passkeys extends DurableObject {
     sql.exec("CREATE TABLE IF NOT EXISTS challenges (id TEXT PRIMARY KEY, challenge TEXT, action TEXT, account TEXT, expires INTEGER)");
     sql.exec("CREATE TABLE IF NOT EXISTS credentials (id TEXT PRIMARY KEY, account TEXT, public_key BLOB, counter INTEGER)");
     sql.exec("CREATE TABLE IF NOT EXISTS sessions (digest TEXT PRIMARY KEY, account TEXT, expires INTEGER)");
+    sql.exec("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)");
   }
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const sql = this.ctx.storage.sql;
     const now = Date.now();
+    if (url.pathname === "/owner") {
+      const row = sql.exec("SELECT value FROM settings WHERE key = 'owner'").toArray()[0];
+      return row ? new Response(row.value, { headers }) : new Response(null, { status: 404, headers });
+    }
     if (url.pathname === "/session") {
       const token = request.headers.get("Authorization");
       const row = token && sql.exec<{ account: string }>("SELECT account FROM sessions WHERE digest = ? AND expires > ?", await digest(token), now).toArray()[0];
@@ -94,6 +109,8 @@ export class Passkeys extends DurableObject {
         if (!result.verified) return new Response(null, { status: 401, headers });
         const key = result.registrationInfo.credential;
         sql.exec("INSERT INTO credentials VALUES (?, ?, ?, ?)", key.id, account, key.publicKey, key.counter);
+        // The first passkey account created on this origin owns the shared My Ideas board.
+        sql.exec("INSERT OR IGNORE INTO settings (key, value) VALUES ('owner', ?)", account);
       } else {
         const key = sql.exec<{ account: string; public_key: ArrayBuffer; counter: number }>(
           "SELECT account, public_key, counter FROM credentials WHERE id = ?", credential.id
