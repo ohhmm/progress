@@ -59,7 +59,7 @@ export async function stripeWebhook(request: Request, env: StripeEnv) {
   }
   const ideaId = event.data.object.client_reference_id ?? "";
   if (!/^[a-f0-9-]{36}$/.test(ideaId)) return new Response("Invalid idea reference", { status: 400, headers });
-  const board = env.BOARD.getByName("my-ideas");
+  const board = env.BOARD.getByName("taskflow");
   const endpoint = new URL("/api/board", request.url);
   const { tasks } = await (await board.fetch(new Request(endpoint))).json() as { tasks: Idea[] };
   const idea = tasks.find(task => task.id === ideaId);

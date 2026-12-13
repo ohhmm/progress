@@ -66,7 +66,8 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => ({
 
 export async function myIdeas(request: Request, env: IdeasEnv) {
   const url = new URL(request.url);
-  const board = env.BOARD.getByName("my-ideas");
+  // Ideas live on the shared board so they appear on /board alongside goals and tasks.
+  const board = env.BOARD.getByName("taskflow");
   const endpoint = new URL("/api/board", url);
   const [account, owner] = await Promise.all([ideasAccount(request, env.PASSKEYS), ideasOwner(request, env.PASSKEYS)]);
   const isOwner = account !== null && account === owner;
@@ -83,13 +84,15 @@ export async function myIdeas(request: Request, env: IdeasEnv) {
     const action = form.get("action");
 
     // Visitors ask for a donation-based move; the owner confirms and it takes effect.
+    // Requests live on a separate board so they never appear on the shared /board.
     if (action === "donate-request") {
       const id = form.get("id") ?? "";
       if (!/^[a-f0-9-]{36}$/.test(id)) return new Response("Invalid idea", { status: 400, headers });
       const note = (form.get("note") ?? "").trim().slice(0, 200);
       const { tasks } = await (await board.fetch(new Request(endpoint))).json() as { tasks: Idea[] };
       if (!tasks.some(task => task.id === id)) return new Response("Idea not found.", { status: 404, headers });
-      const response = await board.fetch(new Request(endpoint, {
+      const requests = env.BOARD.getByName("my-ideas-requests");
+      const response = await requests.fetch(new Request(endpoint, {
         method: "POST",
         body: JSON.stringify([{
           id: crypto.randomUUID(), type: "create", taskId: crypto.randomUUID(),
@@ -116,7 +119,12 @@ export async function myIdeas(request: Request, env: IdeasEnv) {
       if (action === "donate-confirm") {
         const requestId = form.get("requestId") ?? "";
         if (/^[a-f0-9-]{36}$/.test(requestId)) {
-          operations.push({ id: crypto.randomUUID(), type: "delete", taskId: requestId });
+          const requests = env.BOARD.getByName("my-ideas-requests");
+          const removal = await requests.fetch(new Request(endpoint, {
+            method: "POST",
+            body: JSON.stringify([{ id: crypto.randomUUID(), type: "delete", taskId: requestId }])
+          }));
+          if (!removal.ok) return removal;
         }
       }
       if (operations.length) {
@@ -190,12 +198,15 @@ export async function myIdeas(request: Request, env: IdeasEnv) {
   const response = await board.fetch(new Request(endpoint));
   if (!response.ok) return response;
   const { tasks: ideas, categories } = await response.json() as { tasks: Idea[]; categories: Category[] };
-  // Donation request rows live in the same board but are not list ideas.
-  const isDonationRequest = (idea: Idea) => idea.title === donationRequestTitle && idea.notes?.startsWith("{");
-  const visible = ideas.filter(idea => !isDonationRequest(idea));
+  // The shared board also holds goals and tasks; My Ideas lists only the Ideas category.
+  const isIdea = (item: Idea) => (item.kind ?? "idea") === "idea";
+  const visible = ideas.filter(isIdea);
   const ordered = visible.filter(idea => isRank(idea.rank)).sort(compareRank);
-  const donationRequests: DonationRequest[] = ideas
-    .filter(isDonationRequest)
+  // Donation requests live on their own board; match them to ideas on this board.
+  const requestsResponse = await env.BOARD.getByName("my-ideas-requests").fetch(new Request(endpoint));
+  const requestTasks: Idea[] = requestsResponse.ok ? ((await requestsResponse.json()) as { tasks: Idea[] }).tasks : [];
+  const donationRequests: DonationRequest[] = requestTasks
+    .filter(idea => idea.title === donationRequestTitle && idea.notes?.startsWith("{"))
     .flatMap(idea => {
       try {
         const data = JSON.parse(idea.notes) as { ideaId: string; note: string; created: number };
