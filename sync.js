@@ -6,6 +6,7 @@ const TaskSync = (() => {
   let previous = [];
   let busy = false;
   let started = false;
+  let userWrite = false;
   let storage;
   let status;
   let apply;
@@ -72,8 +73,9 @@ const TaskSync = (() => {
         options.body = JSON.stringify(entries.map(entry => entry.operation));
       }
       const response = await fetch(boardMode ? "/api/board" : "/api/tasks", options);
-      // A write without the owner passkey session is rejected; send the user to sign in.
-      if (response.status === 401 || response.status === 403) {
+      // Only a user-initiated write without the owner passkey session sends the user to sign in.
+      // Automatic migration seeds must not yank a reader away from the open board.
+      if ((response.status === 401 || response.status === 403) && userWrite) {
         window.location.assign("/my-ideas");
         return;
       }
@@ -142,6 +144,7 @@ const TaskSync = (() => {
     },
     save(tasks) {
       if (!started) return;
+      userWrite = true;
       try {
         const old = new Map(previous.map(task => [task.id, task]));
         for (const task of tasks) {
