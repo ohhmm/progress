@@ -6,7 +6,7 @@ Progress uses passkeys only — there are no passwords. The board at `/board` is
 | --- | --- |
 | Read the board | Open `/board` (or **Open editor** on the landing page). The board loads for everyone without signing in. |
 | Edit the board | The first passkey account created on the deployment is the board owner. Sign in with a passkey on **My Ideas**, then open the board to create, edit, delete, and reorder items. |
-| Sign in when a write is rejected | A visitor without the owner session who attempts a write is sent to **My Ideas** to sign in with a passkey. After signing in, return to the board. |
+| Sign in when a write is rejected | A visitor without the owner session who attempts a write stays on the board; the write is not saved until they sign in with a passkey on **My Ideas** and return. |
 | Read-only visitors | Other signed-in passkey accounts and anonymous visitors can read the board but not change it. |
 
 Passkey sessions apply to one browser and deployment origin. An expired session or a different device requires signing in again.

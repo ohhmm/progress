@@ -76,7 +76,7 @@ const TaskSync = (() => {
       // Only a user-initiated write without the owner passkey session sends the user to sign in.
       // Automatic migration seeds must not yank a reader away from the open board.
       if ((response.status === 401 || response.status === 403) && userWrite) {
-        window.location.assign("/my-ideas");
+        window.location.assign("/board");
         return;
       }
       if (!response.ok) throw new Error("Sync failed");
