@@ -125,9 +125,9 @@ test("operation ordering and idempotence preserve quick create/move/delete actio
   assert.equal(server.tasks.has(created.id), false);
 });
 
-test("an unauthorized write redirects to the passkey sign-in page", async () => {
-  const server = fakeServer();
+test("an unauthorized write queues a donation edit and starts Stripe checkout", async () => {
   const redirects = [];
+  const queued = [];
   const storage = {};
   if (!storage.getItem) Object.defineProperties(storage, {
     getItem: { value(key) { return this[key] ?? null; } },
@@ -145,13 +145,25 @@ test("an unauthorized write redirects to the passkey sign-in page", async () => 
     setTimeout(fn) { timers.set(++timerId, fn); return timerId; },
     clearTimeout(id) { timers.delete(id); },
     async fetch(path, options) {
-      // Every write is rejected without a passkey session.
-      return new Response("Sign in with a passkey to edit the board.", { status: 401 });
+      // Board reads succeed; board writes are rejected without a passkey session; the donation path is accepted.
+      if (path === "/api/edits") {
+        queued.push(JSON.parse(options.body));
+        return Response.json({ editId: randomUUID() });
+      }
+      if (path === "/api/checkout") return Response.json({ url: "https://checkout.stripe.com/test" });
+      if (options.method && options.method !== "GET") {
+        return new Response("Sign in with a passkey to edit the board.", { status: 401 });
+      }
+      return Response.json([]);
     }
   });
   vm.runInContext(source + "\nglobalThis.sync = TaskSync;", context);
   context.sync.start([], () => {}, status);
+  // Let the initial read settle before queueing a write, so the busy guard does not swallow it.
+  await new Promise(resolve => setImmediate(resolve));
   context.sync.save([task()]);
   await events.focus();
-  assert.deepEqual(redirects, ["/my-ideas"]);
+  // The edit was queued for donation and the user was sent to Stripe Checkout.
+  assert.equal(queued.length, 1);
+  assert.deepEqual(redirects, ["https://checkout.stripe.com/test"]);
 });

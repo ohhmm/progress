@@ -28,9 +28,9 @@ Connect Wrangler to your Cloudflare account before deploying. Run the deployment
 
 The script uses Node.js from PATH or the default nvm runtime, installs missing deployment dependencies with `npm ci`, and runs the save-status tests before building and deploying.
 
-Deployment creates its durable board storage and packages the browser assets. The public landing page at `/` links to the source and accepts $100 deployment requests through GitHub Issues. The board at `/board` is open to read; editing and task API writes require the owner's passkey session. Use the same HTTPS deployment URL on every device.
+Deployment creates its durable board storage and packages the browser assets. The public landing page at `/` links to the source and accepts $100 deployment requests through GitHub Issues. The board at `/board` is open to read; the owner edits with a passkey session and everyone else edits by donating through Stripe (one donation, one edit, applied automatically by a webhook). Use the same HTTPS deployment URL on every device.
 
-See [Board access use cases](doc/use-cases/board-access.md) for editors and API clients.
+See [Board access use cases](doc/use-cases/board-access.md) for editing, donations, and API clients.
 
 ### Cloudflare CLI
 

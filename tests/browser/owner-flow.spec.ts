@@ -81,7 +81,7 @@ test("the first passkey account owns the board, adds ideas at the bottom, and mo
   await context.storageState({ path: "/tmp/owner-state.json" });
 });
 
-test("a reader asks for a donation-based move and the owner confirms it", async ({ browser }) => {
+test("a reader is offered a donation to move an idea up", async ({ browser }) => {
   // Reuse the owner session established by the previous test when available.
   const ownerState = existsSync("/tmp/owner-state.json") ? "/tmp/owner-state.json" : undefined;
   const ownerContext = await browser.newContext({
@@ -92,22 +92,17 @@ test("a reader asks for a donation-based move and the owner confirms it", async 
   await owner.goto(base + "/my-ideas");
   test.skip(await owner.locator(".banner").count() === 0, "No owner session available; run the owner test first on a clean Worker.");
 
-  // A separate reader context requests a donation for the top idea.
+  // A reader (no passkey session) sees a donation action on each idea but no owner edit controls.
+  // The actual Stripe Checkout redirect needs configured credentials a local run lacks, and the
+  // post-payment board order is applied by the webhook; both are covered by the server-side tests.
   const readerContext = await browser.newContext({
     ignoreHTTPSErrors: ["127.0.0.1", "localhost"].includes(new URL(base).hostname)
   });
   const reader = await readerContext.newPage();
   await reader.goto(base + "/my-ideas");
   const ideaCount = await reader.locator(".cards article").count();
-  test.skip(ideaCount === 0, "No ideas on the board to request a donation for.");
-
-  const firstCard = reader.locator(".cards article").first();
-  await firstCard.getByRole("button", { name: /I donated/ }).click();
-  await expect(reader).toHaveURL(/#pending/);
-
-  // The owner confirms the request, which moves the idea up and clears the request.
-  await owner.goto(base + "/my-ideas");
-  await expect(owner.locator("#pending")).toBeVisible();
-  await owner.getByRole("button", { name: "Confirm donation" }).first().click();
-  await expect(owner.locator("#pending")).toHaveCount(0);
+  test.skip(ideaCount === 0, "No ideas on the board to donate for.");
+  await expect(reader.getByRole("button", { name: "Donate to move up" }).first()).toBeVisible();
+  await expect(reader.getByRole("button", { name: "Save idea" })).toHaveCount(0);
+  await expect(reader.getByRole("button", { name: "Move up", exact: true })).toHaveCount(0);
 });

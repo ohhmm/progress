@@ -19,16 +19,7 @@ interface Category {
   name: string;
 }
 
-interface DonationRequest {
-  idea: Idea;
-  note: string;
-  created: number;
-  requestId: string;
-}
-
 const headers = { "Cache-Control": "no-store" };
-const donationLink = "https://donate.stripe.com/28EcMXgGdajt6oHbBk3gk00";
-const donationRequestTitle = "Donation request";
 
 const styles = `<style>
   :root { color-scheme: light dark; font: 1rem/1.55 system-ui, sans-serif; --paper: #f7f3ed; --ink: #1f242c; --muted: #596171; --card: #fffaf3; --border: #dfd4c3; --accent: #b73f15; }
@@ -83,58 +74,42 @@ export async function myIdeas(request: Request, env: IdeasEnv) {
     const form = new URLSearchParams(body);
     const action = form.get("action");
 
-    // Visitors ask for a donation-based move; the owner confirms and it takes effect.
-    // Requests live on a separate board so they never appear on the shared /board.
-    if (action === "donate-request") {
-      const id = form.get("id") ?? "";
-      if (!/^[a-f0-9-]{36}$/.test(id)) return new Response("Invalid idea", { status: 400, headers });
-      const note = (form.get("note") ?? "").trim().slice(0, 200);
-      const { tasks } = await (await board.fetch(new Request(endpoint))).json() as { tasks: Idea[] };
-      if (!tasks.some(task => task.id === id)) return new Response("Idea not found.", { status: 404, headers });
-      const requests = env.BOARD.getByName("my-ideas-requests");
-      const response = await requests.fetch(new Request(endpoint, {
-        method: "POST",
-        body: JSON.stringify([{
-          id: crypto.randomUUID(), type: "create", taskId: crypto.randomUUID(),
-          patch: { title: donationRequestTitle, notes: JSON.stringify({ ideaId: id, note, created: Date.now() }), kind: "idea", status: "backlog", created: Date.now() }
-        }])
-      }));
-      if (!response.ok) return response;
-      return new Response(null, { status: 303, headers: { ...headers, Location: "/my-ideas#pending" } });
-    }
-
-    // Donation confirmations and promotions are owner-only operations.
-    if (action === "donate-confirm" || action === "promote") {
-      if (!isOwner) return new Response("Only the board owner can confirm donations or move ideas.", { status: 403, headers });
+    // The owner moves an idea up freely; everyone else donates via Stripe Checkout,
+    // and the webhook applies the move after payment (see /api/edits + /api/checkout).
+    if (action === "promote" || action === "donate-move") {
       const id = form.get("id") ?? "";
       if (!/^[a-f0-9-]{36}$/.test(id)) return new Response("Invalid idea", { status: 400, headers });
       const { tasks } = await (await board.fetch(new Request(endpoint))).json() as { tasks: Idea[] };
       const idea = tasks.find(task => task.id === id);
       if (!idea) return new Response("Idea not found.", { status: 404, headers });
-      // Move the idea one position up within the ranked list.
       const ranked = tasks.filter(task => isRank(task.rank)).sort(compareRank);
       const rank = promoteRank(ranked, idea);
-      const operations = [];
-      if (rank) operations.push({ id: crypto.randomUUID(), type: "patch", taskId: id, patch: { rank } });
-      if (action === "donate-confirm") {
-        const requestId = form.get("requestId") ?? "";
-        if (/^[a-f0-9-]{36}$/.test(requestId)) {
-          const requests = env.BOARD.getByName("my-ideas-requests");
-          const removal = await requests.fetch(new Request(endpoint, {
-            method: "POST",
-            body: JSON.stringify([{ id: crypto.randomUUID(), type: "delete", taskId: requestId }])
-          }));
-          if (!removal.ok) return removal;
-        }
-      }
-      if (operations.length) {
+      if (!rank) return new Response(null, { status: 303, headers: { ...headers, Location: "/my-ideas" } });
+      const operation = { id: crypto.randomUUID(), type: "patch", taskId: id, patch: { rank } };
+      if (isOwner) {
         const response = await board.fetch(new Request(endpoint, {
           method: "POST",
-          body: JSON.stringify(operations)
+          body: JSON.stringify([operation])
         }));
         if (!response.ok) return response;
+        return new Response(null, { status: 303, headers: { ...headers, Location: "/my-ideas" } });
       }
-      return new Response(null, { status: 303, headers: { ...headers, Location: "/my-ideas" } });
+      // Non-owner: queue the move as a pending edit and start Stripe Checkout.
+      const queued = await fetch(new URL("/api/edits", url), {
+        method: "POST",
+        headers: { Origin: url.origin, "Content-Type": "application/json" },
+        body: JSON.stringify([operation])
+      });
+      if (!queued.ok) return new Response("Donation is unavailable.", { status: 503, headers });
+      const { editId } = await queued.json() as { editId: string };
+      const checkout = await fetch(new URL("/api/checkout", url), {
+        method: "POST",
+        headers: { Origin: url.origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ editId })
+      });
+      if (!checkout.ok) return new Response("Donation is unavailable.", { status: 503, headers });
+      const { url: stripeUrl } = await checkout.json() as { url: string };
+      return new Response(null, { status: 303, headers: { ...headers, Location: stripeUrl } });
     }
 
     // Everyone may add ideas; new ideas land at the bottom of the shared list.
@@ -202,21 +177,6 @@ export async function myIdeas(request: Request, env: IdeasEnv) {
   const isIdea = (item: Idea) => (item.kind ?? "idea") === "idea";
   const visible = ideas.filter(isIdea);
   const ordered = visible.filter(idea => isRank(idea.rank)).sort(compareRank);
-  // Donation requests live on their own board; match them to ideas on this board.
-  const requestsResponse = await env.BOARD.getByName("my-ideas-requests").fetch(new Request(endpoint));
-  const requestTasks: Idea[] = requestsResponse.ok ? ((await requestsResponse.json()) as { tasks: Idea[] }).tasks : [];
-  const donationRequests: DonationRequest[] = requestTasks
-    .filter(idea => idea.title === donationRequestTitle && idea.notes?.startsWith("{"))
-    .flatMap(idea => {
-      try {
-        const data = JSON.parse(idea.notes) as { ideaId: string; note: string; created: number };
-        const target = ordered.find(task => task.id === data.ideaId);
-        return target ? [{ idea: target, note: data.note, created: data.created, requestId: idea.id }] : [];
-      } catch {
-        return [];
-      }
-    })
-    .sort((a, b) => a.created - b.created);
   const choices = (selected: string) => categories.map(category =>
     `<option value="${escapeHtml(category.id)}"${category.id === selected ? " selected" : ""}>${escapeHtml(category.name)}</option>`
   ).join("");
@@ -237,13 +197,9 @@ export async function myIdeas(request: Request, env: IdeasEnv) {
         <button name="action" value="promote" formnovalidate>Move up</button>
       </div>
     </form>` : `<h2>${escapeHtml(idea.title)}</h2>${idea.notes ? `<p>${escapeHtml(idea.notes)}</p>` : ""}
-    <div class="actions">
-      <a class="button" href="${donationLink}" target="_blank" rel="noopener">Donate to move up</a>
-    </div>
     <form method="post" action="/my-ideas">
       <input type="hidden" name="id" value="${escapeHtml(idea.id)}">
-      <label>Note for the owner <input name="note" maxlength="200" placeholder="Optional: who donated, why"></label>
-      <button name="action" value="donate-request">I donated — move this up</button>
+      <button class="button" name="action" value="donate-move">Donate to move up</button>
     </form>`}
   </article>`;
   return new Response(`<!doctype html>
@@ -285,15 +241,6 @@ ${styles}
       </form>` : ""}
     </section>` : ""}
   </div>
-  ${isOwner && donationRequests.length ? `<section class="card pending" id="pending" style="margin-top:1.2rem">
-    <h2>Donation requests</h2>
-    ${donationRequests.map(donation => `<form method="post" action="/my-ideas" style="margin-bottom:.8rem">
-      <input type="hidden" name="id" value="${escapeHtml(donation.idea.id)}">
-      <input type="hidden" name="requestId" value="${escapeHtml(donation.requestId)}">
-      <p>Move <strong>${escapeHtml(donation.idea.title)}</strong> up — ${escapeHtml(donation.note || "an anonymous visitor")} says they donated.</p>
-      <button class="primary" name="action" value="donate-confirm">Confirm donation</button>
-    </form>`).join("")}
-  </section>` : ""}
   <div class="cards">
   ${ordered.map(card).join("")}
   </div>

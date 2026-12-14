@@ -10,9 +10,10 @@ test("the open board lists ideas and adds new ones without a passkey", async ({ 
   await page.goto(base + "/my-ideas");
   await expect(page.getByRole("heading", { name: "My Ideas" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
-  // No edit controls are offered to anonymous visitors.
-  await expect(page.getByRole("button", { name: "Move up" })).toHaveCount(0);
+  // Anonymous visitors get no owner edit controls; they can only donate to move an idea up.
   await expect(page.getByRole("button", { name: "Save idea" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Delete idea" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Move up", exact: true })).toHaveCount(0);
 
   const title = "Open board idea " + Date.now();
   await page.locator("#add").getByLabel("Title").fill(title);

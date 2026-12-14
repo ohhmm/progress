@@ -1,25 +1,18 @@
-// Optional automatic donation promotion. Off unless STRIPE_WEBHOOK_SECRET is set.
-// The static Payment Link used by the My Ideas page cannot be verified; a Stripe
-// Checkout Session with this webhook lets payments promote ideas directly.
-
-import { compareRank, isRank, promoteRank } from "./rank.js";
+// Donation-to-edit via Stripe Checkout. A non-owner queues an edit (/api/edits),
+// starts a Checkout Session (/api/checkout), and the webhook applies the edit
+// automatically on successful payment. Inert unless STRIPE_SECRET_KEY and
+// STRIPE_WEBHOOK_SECRET are set.
 
 interface StripeEnv {
+  STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
+  STRIPE_PRICE_ID?: string;
+  STRIPE_DONATION_AMOUNT?: string;
   BOARD: { getByName(name: string): { fetch(request: Request): Promise<Response> } };
 }
 
-interface Idea {
-  id: string;
-  title: string;
-  rank?: string;
-}
-
 const headers = { "Cache-Control": "no-store" };
-
-export function stripeWebhookConfigured(env: StripeEnv) {
-  return Boolean(env.STRIPE_WEBHOOK_SECRET);
-}
+const defaultDonationAmount = "500"; // cents
 
 async function verifySignature(secret: string, body: string, signatureHeader: string | null, timestampHeader: string | null) {
   if (!signatureHeader) return false;
@@ -39,6 +32,56 @@ async function verifySignature(secret: string, body: string, signatureHeader: st
   });
 }
 
+// Create a Stripe Checkout Session for a queued edit; the webhook applies it on payment.
+export async function stripeCheckout(request: Request, env: StripeEnv) {
+  if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: { Allow: "POST" } });
+  const secret = env.STRIPE_SECRET_KEY;
+  if (!secret) return new Response("Stripe is not configured.", { status: 503, headers });
+  const url = new URL(request.url);
+  if (request.headers.get("Origin") !== url.origin) return new Response("Forbidden", { status: 403, headers });
+  let body;
+  try {
+    body = JSON.parse(await request.text()) as { editId?: string };
+  } catch {
+    return new Response("Invalid JSON", { status: 400, headers });
+  }
+  if (typeof body.editId !== "string" || !/^[a-f0-9-]{36}$/.test(body.editId)) {
+    return new Response("Invalid edit id", { status: 400, headers });
+  }
+  const lineItem = env.STRIPE_PRICE_ID
+    ? { price: env.STRIPE_PRICE_ID, quantity: 1 }
+    : {
+        quantity: 1,
+        price_data: {
+          currency: "usd",
+          unit_amount: Number(env.STRIPE_DONATION_AMOUNT || defaultDonationAmount),
+          product_data: { name: "Board edit donation" }
+        }
+      };
+  const form = new URLSearchParams();
+  form.set("mode", "payment");
+  form.set("client_reference_id", body.editId);
+  form.set("success_url", url.origin + "/board?donated=1");
+  form.set("cancel_url", url.origin + "/board");
+  form.append("line_items[0][quantity]", String(lineItem.quantity));
+  if ("price" in lineItem) form.set("line_items[0][price]", lineItem.price);
+  else {
+    form.set("line_items[0][price_data][currency]", lineItem.price_data.currency);
+    form.set("line_items[0][price_data][unit_amount]", String(lineItem.price_data.unit_amount));
+    form.set("line_items[0][price_data][product_data][name]", lineItem.price_data.product_data.name);
+  }
+  const stripe = await fetch("https://api.stripe.com/v1/checkout/sessions", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + secret, "Content-Type": "application/x-www-form-urlencoded" },
+    body: form
+  });
+  if (!stripe.ok) return new Response("Stripe session failed", { status: 502, headers });
+  const session = await stripe.json() as { url?: string };
+  if (!session.url) return new Response("Stripe returned no URL", { status: 502, headers });
+  return Response.json({ url: session.url }, { headers });
+}
+
+// Apply a queued edit after a successful donation; idempotent via the consumed flag.
 export async function stripeWebhook(request: Request, env: StripeEnv) {
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: { Allow: "POST" } });
   const secret = env.STRIPE_WEBHOOK_SECRET;
@@ -57,20 +100,15 @@ export async function stripeWebhook(request: Request, env: StripeEnv) {
   if (event.type !== "checkout.session.completed" || event.data?.object?.payment_status !== "paid") {
     return new Response(null, { status: 204, headers });
   }
-  const ideaId = event.data.object.client_reference_id ?? "";
-  if (!/^[a-f0-9-]{36}$/.test(ideaId)) return new Response("Invalid idea reference", { status: 400, headers });
+  const editId = event.data.object.client_reference_id ?? "";
+  if (!/^[a-f0-9-]{36}$/.test(editId)) return new Response("Invalid edit reference", { status: 400, headers });
   const board = env.BOARD.getByName("taskflow");
-  const endpoint = new URL("/api/board", request.url);
-  const { tasks } = await (await board.fetch(new Request(endpoint))).json() as { tasks: Idea[] };
-  const idea = tasks.find(task => task.id === ideaId);
-  if (!idea) return new Response("Idea not found.", { status: 404, headers });
-  // Mirror my-ideas.ts: move the idea one position up within the ranked list.
-  const ranked = tasks.filter(task => isRank(task.rank)).sort(compareRank);
-  const rank = promoteRank(ranked, idea);
-  if (!rank) return new Response(null, { status: 204, headers });
-  const response = await board.fetch(new Request(endpoint, {
+  const response = await board.fetch(new Request(new URL("/api/pending-edits", request.url), {
     method: "POST",
-    body: JSON.stringify([{ id: crypto.randomUUID(), type: "patch", taskId: ideaId, patch: { rank } }])
+    body: JSON.stringify({ editId })
   }));
-  return response.ok ? new Response(null, { status: 204, headers }) : response;
+  // 204 applied, 404 already consumed or unknown; both are acceptable to Stripe.
+  return response.status === 204 || response.status === 404
+    ? new Response(null, { status: 204, headers })
+    : response;
 }

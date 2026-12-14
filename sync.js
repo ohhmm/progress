@@ -73,10 +73,10 @@ const TaskSync = (() => {
         options.body = JSON.stringify(entries.map(entry => entry.operation));
       }
       const response = await fetch(boardMode ? "/api/board" : "/api/tasks", options);
-      // Only a user-initiated write without the owner passkey session sends the user to sign in.
-      // Automatic migration seeds must not yank a reader away from the open board.
-      if ((response.status === 401 || response.status === 403) && userWrite) {
-        window.location.assign("/board");
+      // A user write without the owner session is offered as a donation: queue the edit,
+      // start Stripe Checkout, and return to the board after payment. The webhook applies it.
+      if ((response.status === 401 || response.status === 403) && userWrite && entries.length) {
+        await donate(entries.map(entry => entry.operation));
         return;
       }
       if (!response.ok) throw new Error("Sync failed");
@@ -102,6 +102,33 @@ const TaskSync = (() => {
     } finally {
       busy = false;
       timer = setTimeout(sync, 3000);
+    }
+  }
+
+  // Queue the pending edits for a donation and send the user to Stripe Checkout.
+  async function donate(operations) {
+    try {
+      const queued = await fetch("/api/edits", {
+        method: "POST", cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(operations)
+      });
+      if (!queued.ok) throw new Error("Edit queue failed");
+      const { editId } = await queued.json();
+      const checkout = await fetch("/api/checkout", {
+        method: "POST", cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ editId })
+      });
+      if (!checkout.ok) throw new Error("Checkout failed");
+      const { url } = await checkout.json();
+      // Leave the operations queued; the webhook applies them after payment and the
+      // next sync reconciles the board. Redirect to Stripe to complete the donation.
+      window.location.assign(url);
+    } catch (_error) {
+      stopSaving();
+      status.textContent = "Donation is unavailable right now. Your changes stay saved in this browser.";
+      status.dataset.state = "error";
     }
   }
 
