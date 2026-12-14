@@ -72,6 +72,11 @@ const TaskSync = (() => {
         options.body = JSON.stringify(entries.map(entry => entry.operation));
       }
       const response = await fetch(boardMode ? "/api/board" : "/api/tasks", options);
+      // A write without the owner passkey session is rejected; send the user to sign in.
+      if (response.status === 401 || response.status === 403) {
+        window.location.assign("/my-ideas");
+        return;
+      }
       if (!response.ok) throw new Error("Sync failed");
       const payload = await response.json();
       const tasks = boardMode ? payload.tasks : payload;

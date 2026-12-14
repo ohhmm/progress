@@ -1,19 +1,16 @@
 import { passkeyRequest } from "./passkeys.ts";
 export { Passkeys } from "./passkeys.ts";
+import { ideasOwner } from "./passkeys.ts";
 import { myIdeas } from "./my-ideas.ts";
 import { isRank } from "./rank.js";
 import { DurableObject } from "cloudflare:workers";
-import { boardAccessPage, handleBoardSession, hasBoardAccess } from "./board-auth.js";
-import { hasViewerAccess, renderViewerBoard, viewerAccessPage, viewerConfigured } from "./viewer.js";
 import { stripeWebhook } from "./stripe.ts";
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/" && (request.method === "GET" || request.method === "HEAD")) {
-      const landing = await env.ASSETS.fetch(new Request(new URL("/landing.html", url), { method: request.method }));
-      if (viewerConfigured(env)) return landing;
-      return new HTMLRewriter().on("[data-viewer-entry]", { element(node) { node.remove(); } }).transform(landing);
+      return env.ASSETS.fetch(new Request(new URL("/landing.html", url), { method: request.method }));
     }
     if (url.pathname.startsWith("/my-ideas/passkey/")) return passkeyRequest(request, env.PASSKEYS);
     if (url.pathname === "/my-ideas/stripe/webhook") return stripeWebhook(request, env);
@@ -25,25 +22,7 @@ export default {
         return new Response("My Ideas is temporarily unavailable.", { status: 503, headers: { "Cache-Control": "no-store" } });
       }
     }
-    if (url.pathname === "/view") {
-      if (request.method !== "GET") return new Response("Method not allowed", { status: 405, headers: { Allow: "GET" } });
-      if (!await hasViewerAccess(request, env)) return viewerAccessPage(viewerConfigured(env));
-      return serveBoard(request, env, true);
-    }
-    if (!env.BOARD_PASSWORD) {
-      return new Response("Set the BOARD_PASSWORD Worker secret to activate the shared board.", { status: 503 });
-    }
-    if (url.pathname === "/access" || url.pathname === "/session/end") {
-      return handleBoardSession(request, env.BOARD_PASSWORD, url);
-    }
     const openingBoard = ["/board", "/index.html"].includes(url.pathname) && (request.method === "GET" || request.method === "HEAD");
-    if (!await hasBoardAccess(request, env.BOARD_PASSWORD, url.origin)) {
-      if (openingBoard) return boardAccessPage();
-      return new Response("Editor access required", {
-        status: 401,
-        headers: { "WWW-Authenticate": 'Basic realm="Progress", charset="UTF-8"', "Cache-Control": "no-store" }
-      });
-    }
     if (openingBoard) {
       const response = await env.ASSETS.fetch(new Request(new URL("/index.html", url), { method: request.method }));
       const board = new Response(response.body, response);
@@ -51,19 +30,20 @@ export default {
       return board;
     }
     if (!["/api/tasks", "/api/board", "/api/categories"].includes(url.pathname)) return env.ASSETS.fetch(request);
-    if (request.method === "POST" && request.headers.get("Origin") !== url.origin) {
-      return new Response("Forbidden", { status: 403 });
+    // The board reads openly; only the owner (first passkey account) may write.
+    if (request.method === "POST") {
+      if (request.headers.get("Origin") !== url.origin) return new Response("Forbidden", { status: 403 });
+      if (!await ideasOwner(request, env.PASSKEYS)) {
+        return new Response("Sign in with a passkey to edit the board.", { status: 401, headers: { "Cache-Control": "no-store" } });
+      }
     }
     return serveBoard(request, env);
   }
 };
 
-async function serveBoard(request, env, viewer = false) {
+async function serveBoard(request, env) {
   try {
-    const response = await env.BOARD.getByName("taskflow").fetch(request);
-    if (!viewer || !response.ok) return response;
-    const { tasks, categories } = await response.json();
-    return renderViewerBoard(tasks, categories, new URL(request.url).searchParams.get("parent"));
+    return await env.BOARD.getByName("taskflow").fetch(request);
   } catch (error) {
     console.error("Board storage failed", error);
     return Response.json({ error: "Board storage unavailable" }, { status: 503 });

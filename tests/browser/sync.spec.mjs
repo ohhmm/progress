@@ -1,16 +1,63 @@
+import { existsSync, readFileSync } from "node:fs";
 import { test, expect, webkit, devices } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 
-const base = process.env.BASE || "https://127.0.0.1:8787";
+const base = process.env.BASE || "https://localhost:8787";
+const ownerState = "/tmp/owner-state.json";
 const ignoreHTTPSErrors = ["127.0.0.1", "localhost"].includes(new URL(base).hostname);
-const credentials = { username: "taskflow", password: process.env.BOARD_PASSWORD || "local-sync-test" };
+
+// The board is open to read; writes need the owner passkey session. The desktop context signs in
+// with a virtual authenticator (Chromium-only); the WebKit mobile context reuses that session
+// cookie through the desktop context's storage state.
+async function signInWithPasskey(page, context) {
+  const client = await context.newCDPSession(page);
+  await client.send("WebAuthn.enable");
+  await client.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2", transport: "internal", hasResidentKey: true,
+      hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true
+    }
+  });
+  await page.goto(new URL("/my-ideas", base).href);
+  // Model the browser reporting no existing passkey on a first visit.
+  await page.evaluate(() => {
+    navigator.credentials.get = async () => { throw new DOMException("No passkey", "NotAllowedError"); };
+  });
+  await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+  await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toHaveCount(0);
+}
+
+async function openBoard(page) {
+  await page.goto(new URL("/board", base).href);
+}
 
 test("desktop moves sync to iPhone WebKit, including reload and offline retry", async ({ browser }) => {
   test.setTimeout(90000);
-  const desktop = await browser.newContext({ httpCredentials: credentials, ignoreHTTPSErrors });
-  const mobileBrowser = await webkit.launch();
-  const mobile = await mobileBrowser.newContext({ ...devices["iPhone 13"], httpCredentials: credentials, ignoreHTTPSErrors });
+  // Reuse the owner session established by the owner-flow test when available; otherwise sign in.
+  // This test writes to the board, so it needs the owner session; skip if neither is available.
+  const desktop = await browser.newContext({ ignoreHTTPSErrors });
   const a = await desktop.newPage();
+  if (existsSync(ownerState)) {
+    await desktop.addCookies(JSON.parse(readFileSync(ownerState, "utf8")).cookies);
+  } else {
+    await signInWithPasskey(a, desktop);
+    // Persist the session when this account owns the board so later tests can reuse it.
+    if (await a.locator(".banner").count() > 0) {
+      writeFileSync(ownerState, JSON.stringify(await desktop.storageState()));
+    }
+  }
+  await a.goto(new URL("/board", base).href);
+  // Confirm the session can write before running the sync scenario.
+  const canWrite = await a.evaluate(async () => {
+    const response = await fetch("/api/tasks", {
+      method: "POST", headers: { Origin: location.origin, "Content-Type": "application/json" }, body: "[]"
+    });
+    return response.status !== 401;
+  });
+  test.skip(!canWrite, "No owner session available for board writes on this Worker.");
+  const storageState = await desktop.storageState();
+  const mobileBrowser = await webkit.launch();
+  const mobile = await mobileBrowser.newContext({ ...devices["iPhone 13"], ignoreHTTPSErrors, storageState });
   const b = await mobile.newPage();
   const title = "Sync verification " + randomUUID();
   const errors = [];
@@ -23,12 +70,7 @@ test("desktop moves sync to iPhone WebKit, including reload and offline retry", 
   let customItemId;
   let parentIdeaId;
   try {
-    await Promise.all([a.goto(new URL("/board", base).href), b.goto(new URL("/board", base).href)]);
-    for (const page of [a, b]) {
-      await page.getByLabel("Password").fill(credentials.password);
-      await page.getByLabel("Remember this browser for 30 days").check();
-      await page.getByRole("button", { name: "Open board" }).click();
-    }
+    await Promise.all([openBoard(a), openBoard(b)]);
     await expect(a.locator("#sync-status")).toHaveAttribute("data-state", "saved", { timeout: 20000 });
     await expect(b.locator("#sync-status")).toHaveAttribute("data-state", "saved", { timeout: 20000 });
     for (const page of [a, b]) {
@@ -202,11 +244,17 @@ test("desktop moves sync to iPhone WebKit, including reload and offline retry", 
   } finally {
     const ids = [taskId, secondTaskId, goalId, ideaId, customItemId, parentIdeaId].filter(Boolean);
     if (ids.length) {
-      const response = await desktop.request.post(base + "/api/tasks", {
-        headers: { Origin: new URL(base).origin },
-        data: ids.map(taskId => ({ id: randomUUID(), type: "delete", taskId }))
-      });
-      expect(response.status()).toBe(200);
+      // Cleanup deletes through the authenticated board page (the API needs the owner session).
+      await a.goto(new URL("/board", base).href);
+      const response = await a.evaluate(async (ids) => {
+        const result = await fetch("/api/tasks", {
+          method: "POST",
+          headers: { Origin: location.origin, "Content-Type": "application/json" },
+          body: JSON.stringify(ids.map(taskId => ({ id: crypto.randomUUID(), type: "delete", taskId })))
+        });
+        return result.status;
+      }, ids);
+      expect(response).toBe(200);
     }
     await desktop.close();
     await mobileBrowser.close();
