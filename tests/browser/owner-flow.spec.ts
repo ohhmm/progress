@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test, expect } from "@playwright/test";
 
 const base = process.env.BASE || "https://localhost:8787";
@@ -42,11 +42,22 @@ async function signInWithNewPasskey(page: import("@playwright/test").Page, conte
 }
 
 // The board owner is the first passkey account created on the origin. These tests run against a
-// shared local Worker, so an earlier run may already have claimed ownership; the first test therefore
-// establishes the owner session and later tests reuse it through storageState.
-test("the first passkey account owns the board, adds ideas at the bottom, and moves them up", async ({ page, context }) => {
+// shared local Worker, so an earlier test may already have claimed ownership and persisted its
+// session; reuse that session when available, otherwise establish it here.
+async function establishOwner(page: import("@playwright/test").Page, context: import("@playwright/test").BrowserContext) {
+  if (existsSync("/tmp/owner-state.json")) {
+    await context.addCookies(JSON.parse(readFileSync("/tmp/owner-state.json", "utf8")).cookies);
+    await page.goto(base + "/my-ideas");
+    return;
+  }
   await signInWithNewPasskey(page, context);
-  const isOwner = await page.locator(".banner").count() > 0;
+}
+
+test("the first passkey account owns the board, adds ideas at the bottom, and moves them up", async ({ page, context }) => {
+  await establishOwner(page, context);
+  // The owner banner renders after the post-verification reload; wait for it rather than racing.
+  const isOwner = await page.locator(".banner").count() > 0 ||
+    await page.locator(".banner").waitFor({ state: "attached", timeout: 5000 }).then(() => true).catch(() => false);
   test.skip(!isOwner, "A pre-existing owner claimed the board on this Worker.");
   await expect(page.locator(".banner")).toContainText("You manage this board");
   await expect(page.getByRole("link", { name: "Manage categories" })).toBeVisible();
@@ -57,12 +68,14 @@ test("the first passkey account owns the board, adds ideas at the bottom, and mo
   const titles = await page.locator(".cards input[name=title]").evaluateAll(inputs => inputs.map(input => input.value));
   expect(titles.slice(-2)).toEqual(["Owner first idea " + suffix, "Owner second idea " + suffix]);
 
-  // The owner moves the second idea up without a donation.
+  // The owner moves the second idea up without a donation. The board may hold ideas from earlier
+  // runs, so assert the two created ideas' relative order rather than the whole list.
   const secondCard = page.locator(".cards article").filter({ has: page.locator(`input[name=title][value="Owner second idea ${suffix}"]`) });
   await secondCard.getByRole("button", { name: "Move up" }).click();
-  await expect(page.locator(".cards input[name=title]").evaluateAll(inputs => inputs.map(input => input.value))).resolves.toEqual([
-    "Owner second idea " + suffix, "Owner first idea " + suffix,
-  ]);
+  const after = await page.locator(".cards input[name=title]").evaluateAll(inputs => inputs.map(input => input.value));
+  const firstIndex = after.indexOf("Owner first idea " + suffix);
+  const secondIndex = after.indexOf("Owner second idea " + suffix);
+  expect(secondIndex).toBeLessThan(firstIndex);
 
   // Persist the owner session so the donation test can confirm requests.
   await context.storageState({ path: "/tmp/owner-state.json" });

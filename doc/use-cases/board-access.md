@@ -1,20 +1,18 @@
 # Board access use cases
 
-Open Progress to work on a board or view a shared board. Progress uses any active session automatically.
+Progress uses passkeys only — there are no passwords. The board at `/board` is open to read; editing requires the owner's passkey session.
 
 | Use case | What happens |
 | --- | --- |
-| Edit the board | Choose **Open editor**. If the editor asks for the board password, enter it and choose **Open board**. An incorrect password shows an error and allows another attempt. |
-| Return to the editor | Choose **Remember this browser for 30 days** on a trusted device to reopen the board without entering the password again. A temporary editor session uses a browser session cookie and expires within 12 hours. |
-| View the shared board | On a deployment configured for shared viewing, choose **View shared board** and use an account allowed by the Cloudflare Access policy. The viewer opens the board in read-only mode, including item notes. |
-| Open the editor from the viewer | Choose **New task** or **Edit**. The editor opens directly with an active editor session or asks for the board password. |
+| Read the board | Open `/board` (or **Open editor** on the landing page). The board loads for everyone without signing in. |
+| Edit the board | The first passkey account created on the deployment is the board owner. Sign in with a passkey on **My Ideas**, then open the board to create, edit, delete, and reorder items. |
+| Sign in when a write is rejected | A visitor without the owner session who attempts a write is sent to **My Ideas** to sign in with a passkey. After signing in, return to the board. |
+| Read-only visitors | Other signed-in passkey accounts and anonymous visitors can read the board but not change it. |
 
-Editor sessions apply to one browser and deployment origin. An expired session, a different device or deployment, or a changed board password can trigger a new password prompt.
+Passkey sessions apply to one browser and deployment origin. An expired session or a different device requires signing in again.
 
-API clients can use HTTP Basic Auth over HTTPS with the username `taskflow` and the deployment’s board password. The web editor can use its session cookie. API writes require an `Origin` matching the deployment origin.
-
-For deployment setup, see [Configure viewer access](../../README.md#configure-viewer-access).
+API clients authenticate writes with the owner's passkey session cookie. API writes require an `Origin` matching the deployment origin. Reads are open.
 
 ## Passkey access for My Ideas
 
-Open **My Ideas** to browse sample ideas. Choose **Add idea** or **Manage categories** to start passkey sign-in. Use your existing passkey or choose **Create a passkey** on your first visit. Progress stores private ideas under an internal account ID linked to the passkey. You can add, edit, and delete your ideas. Shared ideas stay on the shared board.
+Open **My Ideas** to browse the open ideas list. Anyone can add an idea without signing in; it joins at the bottom. The first passkey account created on the origin owns the board and can edit, delete, and move ideas; other accounts and visitors can request a donation-based move, which the owner confirms.

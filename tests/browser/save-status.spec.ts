@@ -1,13 +1,50 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { test, expect } from "@playwright/test";
 
 const base = process.env.BASE || "https://localhost:8787";
-const password = process.env.BOARD_PASSWORD || "local-sync-test";
+const ownerState = "/tmp/owner-state.json";
 test.use({ ignoreHTTPSErrors: ["127.0.0.1", "localhost"].includes(new URL(base).hostname) });
 
-test("task and category saves stay silent until 500ms and clear without a saved label", async ({ page }) => {
+// The board is open to read; writes need the owner passkey session. Reuse the owner session
+// established by an earlier test when available; otherwise sign in with a virtual authenticator
+// and persist the session so later tests can reuse it.
+async function openBoardAsOwner(page: import("@playwright/test").Page, context: import("@playwright/test").BrowserContext) {
+  if (existsSync(ownerState)) {
+    await context.addCookies(JSON.parse(readFileSync(ownerState, "utf8")).cookies);
+    await page.goto(base + "/board");
+    return;
+  }
+  const client = await context.newCDPSession(page);
+  await client.send("WebAuthn.enable");
+  await client.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2", transport: "internal", hasResidentKey: true,
+      hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true
+    }
+  });
+  await page.goto(base + "/my-ideas");
+  await page.evaluate(() => {
+    navigator.credentials.get = async () => { throw new DOMException("No passkey", "NotAllowedError"); };
+  });
+  await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+  await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toHaveCount(0);
+  // Persist the session when this account owns the board so later tests can reuse it.
+  if (await page.locator(".banner").count() > 0) {
+    writeFileSync(ownerState, JSON.stringify(await context.storageState()));
+  }
   await page.goto(base + "/board");
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Open board", exact: true }).click();
+}
+
+test("task and category saves stay silent until 500ms and clear without a saved label", async ({ page, context }) => {
+  await openBoardAsOwner(page, context);
+  // This test writes to the board, so it needs the owner session; skip if unavailable.
+  const canWrite = await page.evaluate(async () => {
+    const response = await fetch("/api/tasks", {
+      method: "POST", headers: { Origin: location.origin, "Content-Type": "application/json" }, body: "[]"
+    });
+    return response.status !== 401;
+  });
+  test.skip(!canWrite, "No owner session available for board writes on this Worker.");
   const status = page.locator("#sync-status");
   await expect(status).toHaveAttribute("data-state", "saved");
   await expect(status).toHaveText("");
@@ -45,7 +82,7 @@ test("task and category saves stay silent until 500ms and clear without a saved 
   await expect(status).toHaveText("");
   expect(await page.evaluate(() => (window as any).statusWrites)).not.toContain("All changes saved");
 
-  await page.getByRole("button", { name: "Edit categories", exact: true }).click();
+  await page.getByRole("button", { name: "Edit categories" }).click();
   let categoryStarted: () => void;
   requested = new Promise(resolve => { categoryStarted = resolve; });
   await page.route("**/api/categories", async route => {

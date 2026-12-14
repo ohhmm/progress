@@ -8,11 +8,10 @@ Install Node.js 22 or newer, then run:
 
 ```sh
 npm ci
-printf 'BOARD_PASSWORD=local-sync-test\n' > .dev.vars
 npm run dev -- --local-protocol https
 ```
 
-Open the displayed URL in Chrome, Edge, Firefox, or Safari. Choose **Open editor** and enter the board password from `.dev.vars` when prompted.
+Open the displayed URL in Chrome, Edge, Firefox, or Safari. The board at `/board` is open to read; to edit, sign in with a passkey on **My Ideas** (the first passkey account becomes the board owner). Choose **Open editor** to work on the board.
 
 With the local HTTPS Worker running, run `npm run test:browser`.
 
@@ -27,11 +26,11 @@ Connect Wrangler to your Cloudflare account before deploying. Run the deployment
 ./deploy.sh production         # Deploy production (taskflow)
 ```
 
-The script uses Node.js from PATH or the default nvm runtime, installs missing deployment dependencies with `npm ci`, and runs the save-status tests before building and deploying. Configure `BOARD_PASSWORD` separately for each Worker with `npx wrangler secret put BOARD_PASSWORD --name taskflow-staging` or `npx wrangler secret put BOARD_PASSWORD --name taskflow`.
+The script uses Node.js from PATH or the default nvm runtime, installs missing deployment dependencies with `npm ci`, and runs the save-status tests before building and deploying.
 
-Deployment creates its durable board storage and packages the browser assets. The public landing page at `/` links to the source and accepts $100 deployment requests through GitHub Issues. The editor at `/board` and the task API require the configured board password. Use the same HTTPS deployment URL on every device.
+Deployment creates its durable board storage and packages the browser assets. The public landing page at `/` links to the source and accepts $100 deployment requests through GitHub Issues. The board at `/board` is open to read; editing and task API writes require the owner's passkey session. Use the same HTTPS deployment URL on every device.
 
-See [Board access use cases](doc/use-cases/board-access.md) for editors, viewers, and API clients.
+See [Board access use cases](doc/use-cases/board-access.md) for editors and API clients.
 
 ### Cloudflare CLI
 
@@ -45,12 +44,6 @@ npm run test:cf
 ```
 
 Authentication is explicit: approve `auth login` in the browser, or set `CLOUDFLARE_API_TOKEN` for unattended use. Keep using `./deploy.sh` for this Wrangler-configured project's deployments; `cf dev`, `cf build`, and `cf deploy` require migration first.
-
-### Configure viewer access
-
-On the Progress custom hostname, create a Cloudflare Access self-hosted application for `/view`. Allow viewers to use an identity provider such as GitHub or Google.
-
-Set `VIEWER_ACCESS_ISSUER` to your Access team URL (for example, `https://your-team.cloudflareaccess.com`) and `VIEWER_ACCESS_AUD` to the application's audience tag in the Worker environment. Keep the landing page, editor, and task API outside the viewer Access application.
 
 ## Pull requests
 
